@@ -177,21 +177,27 @@ def fetch(args):
     sites = bench / "sites"
     for directory in (apps, sites, bench / "logs", bench / "config/pids"):
         directory.mkdir(parents=True, exist_ok=True)
-    sources = list(args.app)
+    sources = [(url, branch, None) for url, branch in args.app]
     if args.apps_file and args.apps_file.is_file() and args.apps_file.stat().st_size:
         sources.extend(
-            (item["url"], item.get("branch"))
+            (item["url"], item.get("branch"), item.get("assets_branch"))
             for item in json.loads(args.apps_file.read_text(encoding="utf-8"))
         )
 
     states = {}
     repositories = {}
 
-    def fetch_app(source, ref):
+    def fetch_app(source, ref, assets_branch=None):
+        if assets_branch is not None and (
+            not isinstance(assets_branch, str) or not assets_branch
+        ):
+            raise ValueError("assets_branch must be a non-empty branch name")
         source, ref = git_source(source, ref)
         with tempfile.TemporaryDirectory(dir=bench, prefix=".checkout-") as temp:
             checkout = Path(temp) / "source"
             resolution = clone(source, ref, checkout)
+            if assets_branch:
+                resolution["assets_branch"] = assets_branch
             name = app_name(checkout)
             target = apps / name
             if target.exists():
@@ -202,8 +208,8 @@ def fetch(args):
         states[name] = {"resolution": resolution, "is_repo": True, "required": []}
         return name
 
-    for source, ref in sources:
-        fetch_app(source, ref)
+    for source, ref, assets_branch in sources:
+        fetch_app(source, ref, assets_branch)
     if "frappe" not in states:
         raise ValueError("The application list must include Frappe")
 
@@ -312,35 +318,30 @@ def build_assets(args, states):
 
         assets = BenchAssets(bench, states, run)
 
-    restored = assets and asset_input and assets.restore(args.asset_input)
+    restored = []
     translate = ()
-    if not restored and stock_v16 and args.github_assets:
-        official_repos = all(
-            run(
-                "git",
-                "config",
-                "--get",
-                "remote.upstream.url",
-                cwd=bench / "apps" / app,
-                capture=True,
-            )
-            .strip()
-            .rstrip("/")
-            .removesuffix(".git")
-            == f"https://github.com/frappe/{app}"
-            for app in states
-        )
-        if official_repos:
-            from github_assets import restore_github_assets
+    if assets and asset_input and assets.restore(args.asset_input):
+        restored = list(states)
+    elif args.github_assets and states["frappe"]["version"].startswith("16."):
+        from github_assets import restore_github_assets
 
-            restored = restore_github_assets(bench, states)
-            translate = tuple(states)
+        restored = restore_github_assets(bench, states, run)
+        translate = restored
 
+    missing = [app for app in states if app not in restored]
     if restored:
-        from bench_assets import finish_restored_assets
+        from bench_assets import finish_restored_assets, verify_asset_links
 
-        finish_restored_assets(bench, python, run, env, translate=translate)
-    else:
+        finish_restored_assets(
+            bench,
+            python,
+            run,
+            env,
+            translate=translate,
+            rebuild_shared=not missing and bool(set(states) - {"frappe", "erpnext"}),
+        )
+    if missing:
+        app_args = ("--apps", ",".join(missing)) if restored else ()
         run(
             str(python),
             "-m",
@@ -349,9 +350,12 @@ def build_assets(args, states):
             "build",
             "--force",
             "--production",
+            *app_args,
             cwd=bench / "sites",
             env=env,
         )
+    if restored:
+        verify_asset_links(bench)
     if assets and args.asset_output:
         assets.save(args.asset_output)
 

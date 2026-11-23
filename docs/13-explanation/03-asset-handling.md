@@ -23,15 +23,34 @@ The final image supplies the asset tree at `/home/frappe/frappe-bench/assets`, o
 
 This tree contains asset manifests such as `assets.json` and per-app symlinks. By default, [Frappe's asset builder](https://github.com/frappe/frappe/blob/version-16/frappe/build.py) links `sites/assets/frappe` to `/home/frappe/frappe-bench/apps/frappe/frappe/public`, and similarly for other apps with a `public` directory. The recursive copy preserves these links under `assets/`. The app's public directory, including its built `dist/` bundles, is also supplied by the image. These per-app links are separate from the `sites/assets` link created at container startup.
 
-### Prebuilt assets for stock v16 images
+### Prebuilt assets for v16 images
 
-The stock v16 build checks GitHub for the web files published for the exact
-Frappe and ERPNext commits it checked out. It verifies both downloads before
-installing them and builds the web files from source if either download is
-unavailable or unusable. Dependency installation and translation compilation
-are part of the build. The image retains the tools Studio uses to publish.
+Production, custom, and layered images with Frappe v16 check each app's GitHub
+repository for the [Pilot release archive](https://github.com/frappe/pilot/blob/develop/docs/prebuilt-assets.md)
+that matches its checked-out commit. The build verifies the checksum and app
+manifest, then combines both asset maps from the downloads.
 
-The production image can also reuse a bench asset archive from an earlier build. The
+Apps without a usable archive build from source. When some apps use downloads,
+Frappe builds the remaining apps in a single targeted build. Frappe can also
+build shared outputs such as page islands for the whole bench. The build still
+installs dependencies, compiles translations, and retains Studio’s publishing
+tools when present.
+
+The lookup uses the app's checkout branch. For a tagged or pinned custom app,
+set `assets_branch` in its `apps.json` entry to the branch that published the
+archive. For example:
+
+```json
+{
+  "url": "https://github.com/example/my_app",
+  "branch": "v1.4.0",
+  "assets_branch": "main"
+}
+```
+
+### Reuse an archive from a stock build
+
+The stock v16 production image can also reuse an archive from an earlier build. The
 archive key includes both app commits, the platform, and the Python, Node.js, and
 Yarn versions. If you supply a matching archive, the build uses it first. This
 also reuses the compiled translations.

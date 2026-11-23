@@ -118,7 +118,9 @@ class BenchAssets:
         print(f"Saved prebuilt bench assets to {target.name}", flush=True)
 
 
-def finish_restored_assets(bench, python, run, env, *, translate=()):
+def finish_restored_assets(
+    bench, python, run, env, *, translate=(), rebuild_shared=False
+):
     # Studio runs a Vite build when users publish, even if its editor is prebuilt.
     studio = bench / "apps/frappe/studio/frontend"
     if (studio / "package.json").is_file():
@@ -134,15 +136,24 @@ frappe.init("")
 setup()
 make_asset_dirs()
 
-if sys.argv[1:]:
+if sys.argv[2:]:
     from frappe.gettext.translate import compile_translations
-    for app in sys.argv[1:]:
+    for app in sys.argv[2:]:
         compile_translations(app, force=True)
+
+if sys.argv[1] == "shared":
+    from frappe.commands import utils
+    if hasattr(utils, "run_after_build_hook"):
+        utils.run_after_build_hook([])
 """,
+        "shared" if rebuild_shared else "app",
         *translate,
         cwd=bench / "sites",
         env=env,
     )
+
+
+def verify_asset_links(bench):
     for name in ("assets.json", "assets-rtl.json"):
         urls = json.loads((bench / "sites/assets" / name).read_text())
         for url in urls.values():
